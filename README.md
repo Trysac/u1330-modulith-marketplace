@@ -7,13 +7,14 @@ Marketplace with several bounded contexts (Catalog, Orders, Payments) in Spring 
 
 ## Problem
 
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
+A modular monolith drifts into a big ball of mud: without verifiable boundaries, every context
+starts reaching into every other context's internals. This marketplace keeps each bounded context
+(catalog, orders, payments) hexagonal and lets Spring Modulith verify the module boundaries.
 
 ## Install
 
 Maven coordinates `io.github.trysac:modulith-marketplace`. Until it is published to Maven Central, build
-it from a release tag with `mvn install`, then declare:
+it from a release tag with `mvn install`, then declare the dependency with the version of that release:
 
 ```xml
 <dependency>
@@ -23,19 +24,47 @@ it from a release tag with `mvn install`, then declare:
 </dependency>
 ```
 
-Requires Java 21 or newer. No dependencies outside the standard library.
+Requires Java 21 or newer. The application uses Spring Boot 3.5.16 and Spring Modulith 1.4.14; the
+tests use JUnit 5, Spring Modulith test and ArchUnit 1.5.1. There is no jqwik test suite in the
+repository.
 
 ## Usage
 
 ```java
-import io.github.trysac.modulith_marketplace.Text;
-
-// normalize trims surrounding whitespace and lower-cases the text.
-String name = Text.normalize("  Hello World "); // "hello world"
-
-// Blank input is rejected explicitly instead of returning an empty string.
-Text.normalize("   "); // throws BlankInputException ("input is blank")
+var context = org.springframework.boot.SpringApplication.run(
+    io.github.trysac.modulith_marketplace.MarketplaceApplication.class);
+var catalog = context.getBean(io.github.trysac.modulith_marketplace.catalog.Catalog.class);
+var ordering = context.getBean(io.github.trysac.modulith_marketplace.orders.Ordering.class);
+var productId = catalog.add("Mechanical keyboard", 12_500L, 5);
+var orderId = ordering.place(productId, 2);
+System.out.println("placed order " + orderId);
+context.close();
 ```
+
+`Ordering.place` publishes `OrderPlaced`; the payments context consumes it synchronously and
+publishes `PaymentCompleted` or `PaymentFailed`.
+
+## Public API
+
+- `io.github.trysac.modulith_marketplace.catalog.Catalog`: `UUID add(String name, long priceInCents, int stock)`, `Optional<CatalogProduct> find(UUID productId)`, `List<CatalogProduct> findAll()`, `boolean reserve(UUID productId, int quantity)`.
+- `io.github.trysac.modulith_marketplace.catalog.CatalogProduct`: immutable record `(UUID id, String name, long priceInCents, int stock)`. `name` is non-blank and at most 120 characters; `priceInCents` and `stock` are non-negative.
+- `io.github.trysac.modulith_marketplace.orders.Ordering`: `UUID place(UUID productId, int quantity)`. A null product or quantity below 1 is rejected; an unknown product raises `IllegalArgumentException`; insufficient stock raises `OutOfStockException`.
+- `io.github.trysac.modulith_marketplace.orders.OrderPlaced`: immutable record `(UUID orderId, UUID productId, int quantity, long amountInCents, Instant placedAt)`.
+- `io.github.trysac.modulith_marketplace.orders.OutOfStockException`: carries `CODE = "orders.out-of-stock"`, the product id and the requested quantity.
+- `io.github.trysac.modulith_marketplace.payments.PaymentEvent`: sealed interface implemented by `PaymentCompleted(UUID orderId, long amountInCents, Instant settledAt)` and `PaymentFailed(UUID orderId, long amountInCents, String reason, Instant settledAt)`. A failure reason is non-blank and at most 200 characters.
+
+Errors are explicit: null required values raise `NullPointerException`; invalid names, negative
+amounts or stock, and unknown products passed to `Ordering.place` raise `IllegalArgumentException`;
+`Catalog.reserve` returns `false` for an unknown product or insufficient stock, and for an existing
+product a quantity below 1 raises `IllegalArgumentException`; `Ordering.place` raises
+`OutOfStockException` when the catalog cannot reserve the requested quantity; multiplying price by
+quantity uses `Math.multiplyExact` and can raise `ArithmeticException`.
+
+Limits and options: product names are limited to 120 characters and payment failure reasons to 200.
+Each in-memory repository keeps at most 10,000 entries and evicts the eldest entry. The simulated
+payment gateway authorises amounts up to 100,000 cents and declines larger amounts. No configuration
+properties are defined; the adapters are wired in `CatalogConfiguration`, `OrdersConfiguration` and
+`PaymentsConfiguration`.
 
 ## Documentation
 
@@ -46,8 +75,9 @@ Text.normalize("   "); // throws BlankInputException ("input is blank")
 
 ## How to verify
 
-Run `make ci` from the repository root. It runs the same gate as the factory and CI, and it must pass before a pull request.
+Run `mvn test` from the repository root. It executes the JUnit 5, Spring Modulith and ArchUnit tests
+described in [TESTING.md](docs/TESTING.md); no external service or network access is required.
 
 ## License
 
-[MIT](LICENSE) (c) 2026 Miguel Gomez
+[MIT](LICENSE).

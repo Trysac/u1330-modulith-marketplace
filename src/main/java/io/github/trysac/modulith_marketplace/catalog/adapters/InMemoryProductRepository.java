@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 /** In-memory {@link ProductRepository} adapter of the catalog context. */
 public final class InMemoryProductRepository implements ProductRepository {
@@ -37,6 +38,12 @@ public final class InMemoryProductRepository implements ProductRepository {
   public synchronized Optional<Product> findById(UUID productId) {
     Objects.requireNonNull(productId, "productId");
     return Optional.ofNullable(products.get(productId));
+  }
+
+  @Override
+  public synchronized Optional<Product> update(
+      UUID productId, Function<Product, Optional<Product>> change) {
+    return findById(productId).flatMap(change).map(this::save);
   }
 
   @Override

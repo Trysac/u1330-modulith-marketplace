@@ -45,4 +45,13 @@ public interface Catalog {
    * @return {@code true} when the stock was reserved, {@code false} when it was insufficient
    */
   boolean reserve(UUID productId, int quantity);
+
+  /**
+   * Returns reserved units to the stock, once per cancelled reservation.
+   *
+   * @param productId the product identifier, never {@code null}
+   * @param quantity the reserved quantity, must be positive
+   * @throws IllegalArgumentException when the product does not exist
+   */
+  void release(UUID productId, int quantity);
 }

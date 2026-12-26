@@ -32,10 +32,13 @@ Fields: `id`, `name`, `priceInCents`, `stock`.
 * `reserve(quantity)` refuses a non-positive quantity, returns an empty value when the stock is
   lower than the quantity and otherwise returns a **new** product with the reduced stock, leaving
   the receiver untouched.
+* `release(quantity)` returns the units of a cancelled order.
+* A reservation reads and writes the product in one step (`ProductRepository.update`), so two
+  simultaneous orders cannot take the same unit.
 
 ### `orders` — `Order`
 
-Fields: `id`, `productId`, `quantity`, `amountInCents`, `placedAt`.
+Fields: `id`, `productId`, `quantity`, `amountInCents`, `placedAt`, `status`.
 
 * The identifier, the product and the placement instant are mandatory.
 * The quantity is at least one and the amount is never negative.
@@ -43,6 +46,8 @@ Fields: `id`, `productId`, `quantity`, `amountInCents`, `placedAt`.
   context raises the `OrderPlaced` integration event.
 * The context refuses an order whose quantity the catalog cannot reserve and translates that into
   its own `OutOfStockException`, using only the `Catalog` API of the catalog context.
+* An order starts `PLACED` and ends `PAID` or `CANCELLED`; the two ends exclude each other and
+  repeating one has no effect. A cancelled order returns its units to the catalog exactly once.
 
 ### `payments` — `Payment`
 
@@ -63,19 +68,20 @@ The map below shows the **3** contexts and their relationships.
 ```mermaid
 flowchart LR
   Orders[orders] -->|customer / supplier, calls the Catalog API| Catalog[catalog]
-  Payments[payments] -->|event-driven, consumes OrderPlaced| Orders
+  Payments[payments] -->|consumes OrderPlaced, then confirms or cancels| Orders
   Payments -->|publishes PaymentCompleted / PaymentFailed| Sink((downstream consumers))
 ```
 
 | Upstream | Downstream | Relationship | Contract |
 |---|---|---|---|
 | `catalog` | `orders` | Customer / supplier | `Catalog`, `CatalogProduct` — the only types `orders` may import. |
-| `orders` | `payments` | Published language, event driven | The `OrderPlaced` record; `payments` never calls into `orders`. |
+| `orders` | `payments` | Published language and API | The `OrderPlaced` record, and `Ordering.confirm` / `Ordering.cancel` once the payment is settled. |
 | `payments` | external consumers | Published language | `PaymentCompleted` and `PaymentFailed`, both `PaymentEvent`s. |
 
 Rules the map enforces:
 
-* `orders` depends on `catalog`, `payments` depends on `orders`; there is no cycle, which is why
+* `orders` depends on `catalog`, `payments` depends on `orders`; there is no cycle
+  (`orders` never listens to the payment events: `payments` calls its API), which is why
   `ApplicationModules.of(MarketplaceApplication.class).verify()` passes.
 * `catalog` and `payments` never depend on each other.
 * No context reads the `domain`, `application` or `adapters` package of another context: only the
@@ -95,3 +101,7 @@ Rules the map enforces:
 4. The payments context consumes `OrderPlaced`, stores the payment attempt and asks the gateway
    for an authorisation.
 5. The payments context publishes `PaymentCompleted` or `PaymentFailed`.
+6. `PaymentSettledListener` confirms the order, or cancels it and the units go back to the stock.
+
+If the gateway throws, the order stays `PLACED` with its units reserved and the caller of `place`
+gets the exception. Nothing retries it: a real gateway needs a durable outbox.

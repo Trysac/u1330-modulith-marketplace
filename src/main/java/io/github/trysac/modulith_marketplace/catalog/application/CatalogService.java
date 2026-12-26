@@ -46,11 +46,14 @@ public final class CatalogService implements Catalog {
 
   @Override
   public boolean reserve(UUID productId, int quantity) {
-    return products
-        .findById(productId)
-        .flatMap(product -> product.reserve(quantity))
-        .map(products::save)
-        .isPresent();
+    return products.update(productId, product -> product.reserve(quantity)).isPresent();
+  }
+
+  @Override
+  public void release(UUID productId, int quantity) {
+    if (products.update(productId, product -> Optional.of(product.release(quantity))).isEmpty()) {
+      throw new IllegalArgumentException("unknown product " + productId);
+    }
   }
 
   private static CatalogProduct toView(Product product) {

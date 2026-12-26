@@ -19,14 +19,14 @@ io.github.trysac.modulith_marketplace (base package: bootstrap only)
 ```
 
 - **Public API**: each module's base package (`Catalog`, `CatalogProduct`, `Ordering`,
-  `OrderPlaced`, `PaymentEvent`, `PaymentCompleted`, `PaymentFailed`). Cross-module calls and events
+  `OrderPlaced`, `OrderView`, `PaymentEvent`, `PaymentCompleted`, `PaymentFailed`). Cross-module calls and events
   only touch these types.
 - **Layers**: dependencies point inward — `domain` imports nothing outside the JDK, `application`
   imports only `domain`, `adapters` may import `application` and `domain`. The domain packages are
   free of Spring and every outbound port is an interface implemented by an adapter.
 - **Events**: `Ordering.place` publishes `OrderPlaced` through the `EventPublisher` port; the
   payments context consumes it with a plain `@EventListener` and publishes `PaymentCompleted` or
-  `PaymentFailed`. Delivery is synchronous, in-process, at publish time; there is no transaction
+  `PaymentFailed`, and then confirms or cancels the order. Delivery is synchronous, in-process, at publish time; there is no transaction
   boundary because the stores are in memory.
 - **Persistence**: in-memory repositories with a bounded number of entries, so the application runs
   and is tested offline.

@@ -120,6 +120,56 @@ class OrdersModuleTest {
   }
 
   @Test
+  void aCancelledOrderReturnsItsUnitsOnlyOnce() {
+    UUID productId = UUID.randomUUID();
+    StubCatalog catalog = new StubCatalog(productId, 12_500L, 5);
+    OrderingService service =
+        new OrderingService(
+            new InMemoryOrderRepository(), catalog, new RecordingPublisher(), CLOCK);
+    UUID orderId = service.place(productId, 2);
+    assertEquals(3, catalog.stock);
+
+    service.cancel(orderId);
+    service.cancel(orderId);
+
+    assertEquals(5, catalog.stock);
+    assertEquals("CANCELLED", service.find(orderId).orElseThrow().status());
+    assertThrows(IllegalStateException.class, () -> service.confirm(orderId));
+  }
+
+  @Test
+  void aPaidOrderCannotBeCancelled() {
+    UUID productId = UUID.randomUUID();
+    StubCatalog catalog = new StubCatalog(productId, 12_500L, 5);
+    OrderingService service =
+        new OrderingService(
+            new InMemoryOrderRepository(), catalog, new RecordingPublisher(), CLOCK);
+    UUID orderId = service.place(productId, 2);
+    assertEquals("PLACED", service.find(orderId).orElseThrow().status());
+
+    service.confirm(orderId);
+    service.confirm(orderId);
+
+    assertEquals("PAID", service.find(orderId).orElseThrow().status());
+    assertThrows(IllegalStateException.class, () -> service.cancel(orderId));
+    assertEquals(3, catalog.stock);
+    assertThrows(IllegalArgumentException.class, () -> service.confirm(UUID.randomUUID()));
+    assertThrows(IllegalArgumentException.class, () -> service.cancel(UUID.randomUUID()));
+  }
+
+  @Test
+  void anAmountThatOverflowsLeavesNoUnitsReserved() {
+    UUID productId = UUID.randomUUID();
+    StubCatalog catalog = new StubCatalog(productId, Long.MAX_VALUE, 5);
+    OrderingService service =
+        new OrderingService(
+            new InMemoryOrderRepository(), catalog, new RecordingPublisher(), CLOCK);
+
+    assertThrows(ArithmeticException.class, () -> service.place(productId, 2));
+    assertEquals(5, catalog.stock);
+  }
+
+  @Test
   void inMemoryRepositoryStoresOrders() {
     InMemoryOrderRepository repository = new InMemoryOrderRepository();
     Order order = order();
@@ -158,7 +208,7 @@ class OrdersModuleTest {
 
     private final UUID productId;
     private final long priceInCents;
-    private final int stock;
+    private int stock;
 
     StubCatalog(UUID productId, long priceInCents, int stock) {
       this.productId = productId;
@@ -186,7 +236,16 @@ class OrdersModuleTest {
 
     @Override
     public boolean reserve(UUID id, int quantity) {
-      return productId.equals(id) && quantity <= stock;
+      boolean enough = productId.equals(id) && quantity <= stock;
+      if (enough) {
+        stock -= quantity;
+      }
+      return enough;
+    }
+
+    @Override
+    public void release(UUID id, int quantity) {
+      stock += quantity;
     }
   }
 }

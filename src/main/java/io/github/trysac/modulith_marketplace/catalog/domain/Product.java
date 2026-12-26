@@ -58,4 +58,19 @@ public record Product(UUID id, String name, long priceInCents, int stock) {
     }
     return Optional.of(new Product(id, name, priceInCents, stock - quantity));
   }
+
+  /**
+   * Returns reserved units to the stock.
+   *
+   * @param quantity the returned quantity, must be positive
+   * @return the product with the increased stock
+   * @throws IllegalArgumentException when the quantity is not positive
+   * @throws ArithmeticException when the stock would overflow
+   */
+  public Product release(int quantity) {
+    if (quantity < 1) {
+      throw new IllegalArgumentException("quantity must be positive");
+    }
+    return new Product(id, name, priceInCents, Math.addExact(stock, quantity));
+  }
 }

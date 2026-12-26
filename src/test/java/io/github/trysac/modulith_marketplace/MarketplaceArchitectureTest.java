@@ -32,7 +32,7 @@ class MarketplaceArchitectureTest {
     modules.verify();
 
     List<String> names = new ArrayList<>();
-    modules.forEach(module -> names.add(module.getName()));
+    modules.forEach(module -> names.add(module.getIdentifier().toString()));
 
     assertEquals(List.of("catalog", "orders", "payments"), names.stream().sorted().toList());
   }

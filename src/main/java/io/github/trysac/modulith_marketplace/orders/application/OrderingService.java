@@ -3,6 +3,7 @@ package io.github.trysac.modulith_marketplace.orders.application;
 import io.github.trysac.modulith_marketplace.catalog.Catalog;
 import io.github.trysac.modulith_marketplace.catalog.CatalogProduct;
 import io.github.trysac.modulith_marketplace.orders.OrderPlaced;
+import io.github.trysac.modulith_marketplace.orders.OrderView;
 import io.github.trysac.modulith_marketplace.orders.Ordering;
 import io.github.trysac.modulith_marketplace.orders.OutOfStockException;
 import io.github.trysac.modulith_marketplace.orders.application.port.EventPublisher;
@@ -12,11 +13,12 @@ import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 /**
  * Use cases of the orders context.
  *
- * <p>The class is framework free and reads stock only through the {@link Catalog} API of the
+ * <p>The class is framework free and reaches the stock only through the {@link Catalog} API of the
  * catalog module.
  */
 public final class OrderingService implements Ordering {
@@ -51,10 +53,11 @@ public final class OrderingService implements Ordering {
     Optional<CatalogProduct> found = catalog.find(productId);
     CatalogProduct product =
         found.orElseThrow(() -> new IllegalArgumentException("unknown product " + productId));
+    // Before the reservation: an amount that overflows must not leave units reserved.
+    long amountInCents = Math.multiplyExact(product.priceInCents(), (long) quantity);
     if (!catalog.reserve(productId, quantity)) {
       throw new OutOfStockException(productId, quantity);
     }
-    long amountInCents = Math.multiplyExact(product.priceInCents(), (long) quantity);
     Order order =
         Order.place(UUID.randomUUID(), productId, quantity, amountInCents, clock.instant());
     orders.save(order);
@@ -66,5 +69,39 @@ public final class OrderingService implements Ordering {
             order.amountInCents(),
             order.placedAt()));
     return order.id();
+  }
+
+  @Override
+  public Optional<OrderView> find(UUID orderId) {
+    return orders
+        .findById(orderId)
+        .map(
+            order ->
+                new OrderView(
+                    order.id(),
+                    order.productId(),
+                    order.quantity(),
+                    order.amountInCents(),
+                    order.placedAt(),
+                    order.status().name()));
+  }
+
+  @Override
+  public void confirm(UUID orderId) {
+    change(orderId, Order::pay);
+  }
+
+  @Override
+  public void cancel(UUID orderId) {
+    Order previous = change(orderId, Order::cancel);
+    if (previous.status() == Order.Status.PLACED) {
+      catalog.release(previous.productId(), previous.quantity());
+    }
+  }
+
+  private Order change(UUID orderId, UnaryOperator<Order> transition) {
+    return orders
+        .getAndUpdate(orderId, transition)
+        .orElseThrow(() -> new IllegalArgumentException("unknown order " + orderId));
   }
 }

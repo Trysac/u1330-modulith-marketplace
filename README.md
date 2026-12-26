@@ -14,7 +14,7 @@ starts reaching into every other context's internals. This marketplace keeps eac
 ## Install
 
 Maven coordinates `io.github.trysac:modulith-marketplace`. Until it is published to Maven Central, build
-it from a release tag with `mvn install`, then declare the dependency with the version of that release:
+it from a checkout with `mvn install`, then declare the dependency with the version in `pom.xml`:
 
 ```xml
 <dependency>
@@ -24,8 +24,8 @@ it from a release tag with `mvn install`, then declare the dependency with the v
 </dependency>
 ```
 
-Requires Java 21 or newer. The application uses Spring Boot 3.5.16 and Spring Modulith 1.4.14; the
-tests use JUnit 5, Spring Modulith test and ArchUnit 1.5.1. There is no jqwik test suite in the
+Requires Java 21 or newer. The application uses Spring Boot 4.1.4 and Spring Modulith 2.1.3; the
+tests use JUnit 6, Spring Modulith test and ArchUnit 1.5.1. There is no jqwik test suite in the
 repository.
 
 ## Usage
@@ -37,18 +37,20 @@ var catalog = context.getBean(io.github.trysac.modulith_marketplace.catalog.Cata
 var ordering = context.getBean(io.github.trysac.modulith_marketplace.orders.Ordering.class);
 var productId = catalog.add("Mechanical keyboard", 12_500L, 5);
 var orderId = ordering.place(productId, 2);
-System.out.println("placed order " + orderId);
+System.out.println(ordering.find(orderId).orElseThrow().status()); // PAID
 context.close();
 ```
 
 `Ordering.place` publishes `OrderPlaced`; the payments context consumes it synchronously and
-publishes `PaymentCompleted` or `PaymentFailed`.
+publishes `PaymentCompleted` or `PaymentFailed`. The order ends `PAID`, or `CANCELLED` with its units
+back in the stock.
 
 ## Public API
 
-- `io.github.trysac.modulith_marketplace.catalog.Catalog`: `UUID add(String name, long priceInCents, int stock)`, `Optional<CatalogProduct> find(UUID productId)`, `List<CatalogProduct> findAll()`, `boolean reserve(UUID productId, int quantity)`.
+- `io.github.trysac.modulith_marketplace.catalog.Catalog`: `UUID add(String name, long priceInCents, int stock)`, `Optional<CatalogProduct> find(UUID productId)`, `List<CatalogProduct> findAll()`, `boolean reserve(UUID productId, int quantity)`, `void release(UUID productId, int quantity)`.
 - `io.github.trysac.modulith_marketplace.catalog.CatalogProduct`: immutable record `(UUID id, String name, long priceInCents, int stock)`. `name` is non-blank and at most 120 characters; `priceInCents` and `stock` are non-negative.
-- `io.github.trysac.modulith_marketplace.orders.Ordering`: `UUID place(UUID productId, int quantity)`. A null product or quantity below 1 is rejected; an unknown product raises `IllegalArgumentException`; insufficient stock raises `OutOfStockException`.
+- `io.github.trysac.modulith_marketplace.orders.Ordering`: `UUID place(UUID productId, int quantity)`, `Optional<OrderView> find(UUID orderId)`, `void confirm(UUID orderId)`, `void cancel(UUID orderId)`. A null product or quantity below 1 is rejected; an unknown product raises `IllegalArgumentException`; insufficient stock raises `OutOfStockException`.
+- `io.github.trysac.modulith_marketplace.orders.OrderView`: immutable record `(UUID id, UUID productId, int quantity, long amountInCents, Instant placedAt, String status)`; the status is `PLACED`, `PAID` or `CANCELLED`.
 - `io.github.trysac.modulith_marketplace.orders.OrderPlaced`: immutable record `(UUID orderId, UUID productId, int quantity, long amountInCents, Instant placedAt)`.
 - `io.github.trysac.modulith_marketplace.orders.OutOfStockException`: carries `CODE = "orders.out-of-stock"`, the product id and the requested quantity.
 - `io.github.trysac.modulith_marketplace.payments.PaymentEvent`: sealed interface implemented by `PaymentCompleted(UUID orderId, long amountInCents, Instant settledAt)` and `PaymentFailed(UUID orderId, long amountInCents, String reason, Instant settledAt)`. A failure reason is non-blank and at most 200 characters.
@@ -75,7 +77,7 @@ properties are defined; the adapters are wired in `CatalogConfiguration`, `Order
 
 ## How to verify
 
-Run `mvn test` from the repository root. It executes the JUnit 5, Spring Modulith and ArchUnit tests
+Run `mvn test` from the repository root. It executes the JUnit 6, Spring Modulith and ArchUnit tests
 described in [TESTING.md](docs/TESTING.md); no external service or network access is required.
 
 ## License

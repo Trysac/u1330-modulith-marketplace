@@ -9,11 +9,18 @@ import io.github.trysac.modulith_marketplace.catalog.adapters.InMemoryProductRep
 import io.github.trysac.modulith_marketplace.catalog.application.CatalogService;
 import io.github.trysac.modulith_marketplace.catalog.application.port.ProductRepository;
 import io.github.trysac.modulith_marketplace.catalog.domain.Product;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 class CatalogModuleTest {
@@ -119,8 +126,52 @@ class CatalogModuleTest {
     }
 
     @Override
+    public Optional<Product> update(UUID productId, Function<Product, Optional<Product>> change) {
+      return findById(productId).flatMap(change).map(this::save);
+    }
+
+    @Override
     public List<Product> findAll() {
       return List.copyOf(products.values());
     }
+  }
+
+  @Test
+  void releasedUnitsGoBackToTheStock() {
+    CatalogService service = new CatalogService(new InMemoryProductRepository());
+    UUID productId = service.add("Notebook", 2_000L, 3);
+    assertTrue(service.reserve(productId, 3));
+
+    service.release(productId, 2);
+
+    assertEquals(2, service.find(productId).orElseThrow().stock());
+    assertThrows(IllegalArgumentException.class, () -> service.release(productId, 0));
+    assertThrows(IllegalArgumentException.class, () -> service.release(UUID.randomUUID(), 1));
+    assertThrows(ArithmeticException.class, () -> service.release(productId, Integer.MAX_VALUE));
+  }
+
+  @Test
+  void concurrentReservationsNeverSellTheSameUnitTwice() throws Exception {
+    CatalogService service = new CatalogService(new InMemoryProductRepository());
+    int stock = 5_000;
+    UUID productId = service.add("Notebook", 2_000L, stock);
+    AtomicInteger sold = new AtomicInteger();
+    Callable<Void> buyer =
+        () -> {
+          for (int i = 0; i < 2_000; i++) {
+            if (service.reserve(productId, 1)) {
+              sold.incrementAndGet();
+            }
+          }
+          return null;
+        };
+    try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+      for (Future<Void> done : pool.invokeAll(Collections.nCopies(8, buyer))) {
+        done.get();
+      }
+    }
+
+    assertEquals(stock, sold.get());
+    assertEquals(0, service.find(productId).orElseThrow().stock());
   }
 }

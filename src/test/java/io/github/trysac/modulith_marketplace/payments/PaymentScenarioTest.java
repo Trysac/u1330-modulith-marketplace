@@ -53,6 +53,20 @@ class PaymentScenarioTest {
         .toArriveAndVerify(event -> assertEquals(120_000L, event.amountInCents()));
   }
 
+  @Test
+  void theOrderFollowsItsPaymentAndADeclinedOneReturnsTheStock() {
+    UUID cheap = catalog.add("Notebook", 2_000L, 10);
+    UUID expensive = catalog.add("Workstation", 60_000L, 5);
+
+    UUID paid = ordering.place(cheap, 2);
+    UUID declined = ordering.place(expensive, 2);
+
+    assertEquals("PAID", ordering.find(paid).orElseThrow().status());
+    assertEquals(8, catalog.find(cheap).orElseThrow().stock());
+    assertEquals("CANCELLED", ordering.find(declined).orElseThrow().status());
+    assertEquals(5, catalog.find(expensive).orElseThrow().stock());
+  }
+
   /** The {@link Scenario} needs a transaction template; the marketplace stores nothing durable. */
   @TestConfiguration
   static class TransactionConfiguration {
